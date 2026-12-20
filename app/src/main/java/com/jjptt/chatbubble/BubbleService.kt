@@ -38,7 +38,7 @@ import kotlinx.coroutines.*
 import java.util.Locale
 import kotlin.math.abs
 
-/** 浮在所有畫面上的聊天泡泡：可拖、放手吸邊、待機呼吸、等回覆／說話時跳動；點一下開半透明對話框。 */
+/** 浮在所有畫面上的聊天泡泡：可拖、放哪停哪、待機呼吸、等回覆／說話時跳動；點一下開半透明對話框。 */
 class BubbleService : Service() {
     private lateinit var wm: WindowManager
     private val main = Handler(android.os.Looper.getMainLooper())
@@ -128,9 +128,8 @@ class BubbleService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            val w = resources.displayMetrics.widthPixels   // 一律貼齊左右邊，圓框完整留在畫面裡
-            x = edgeX(prefs.getInt("x", w) + size / 2 < w / 2, size)
-            y = prefs.getInt("y", dp(240f).toInt())
+            x = insideX(prefs.getInt("x", resources.displayMetrics.widthPixels), size)   // 第一次放右邊，之後留在上次放的地方
+            y = insideY(prefs.getInt("y", dp(240f).toInt()), size)
         }
         // 去背的 GB子：待命時睡著、幾乎透明；叫醒才播甦醒動畫（使用者 12-19 選的「辦公室夜景」那段）
         val face = android.widget.ImageView(this).apply {
@@ -160,7 +159,7 @@ class BubbleService : Service() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     main.removeCallbacks(longPress)
                     face.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
-                    if (moved) snapToEdge(v, lp)
+                    if (moved) settle(v, lp)
                     else if (e.action == MotionEvent.ACTION_UP && !longed) { if (panel != null) closePanel() else if (active) dismiss() else summon() }
                 }
             }
@@ -174,36 +173,28 @@ class BubbleService : Service() {
     /** 臉 128dp＋四周留白（跳動和放大才不會被切），再乘上設定裡選的大小。 */
     private val zoom get() = BubbleSize.get(this) / 100f
     private fun bubblePx() = dp((128f + 2 * PAD) * zoom).toInt()
-    private fun edgeX(left: Boolean, size: Int): Int {
-        val out = dp(PAD * zoom - 6f).toInt()   // 留白推到螢幕外，圓框離邊 6dp
-        return if (left) -out else resources.displayMetrics.widthPixels - size + out
-    }
+    /** 12-20 使用者：「只能靠邊，能不能隨意拖曳」→ 放哪就停哪，只擋住圓框不跑出螢幕（四周透明留白可以超出去）。 */
+    private val over get() = dp(PAD * zoom - 6f).toInt().coerceAtLeast(0)
+    private fun insideX(x: Int, size: Int) = x.coerceIn(-over, resources.displayMetrics.widthPixels - size + over)
+    private fun insideY(y: Int, size: Int) = y.coerceIn(-over, resources.displayMetrics.heightPixels - size + over)
 
-    /** 設定頁拉大小時馬上跟著變：貼著原本那一邊、上下中心不動。 */
+    /** 設定頁拉大小時馬上跟著變，中心不動。 */
     private val sizeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == BubbleSize.KEY) resize() }
     private fun resize() {
         val v = bubble ?: return; val lp = bubbleLp ?: return
-        val size = bubblePx(); val mid = lp.y + lp.height / 2
-        val left = lp.x + lp.width / 2 < resources.displayMetrics.widthPixels / 2
-        lp.width = size; lp.height = size; lp.x = edgeX(left, size)
-        lp.y = (mid - size / 2).coerceIn(dp(24f).toInt(), resources.displayMetrics.heightPixels - size - dp(48f).toInt())
+        val size = bubblePx(); val cx = lp.x + lp.width / 2; val cy = lp.y + lp.height / 2
+        lp.width = size; lp.height = size
+        lp.x = insideX(cx - size / 2, size); lp.y = insideY(cy - size / 2, size)
         val p = dp(PAD * zoom).toInt(); v.setPadding(p, p, p, p)
         runCatching { wm.updateViewLayout(v, lp) }
         prefs.edit().putInt("x", lp.x).putInt("y", lp.y).apply()
     }
 
-    /** 放手後吸到最近的左右邊，用回彈動畫滑過去。 */
-    private fun snapToEdge(v: View, lp: WindowManager.LayoutParams) {
-        val w = resources.displayMetrics.widthPixels
-        val target = edgeX(lp.x + lp.width / 2 < w / 2, lp.width)
-        val maxY = resources.displayMetrics.heightPixels - lp.height - dp(48f).toInt()
-        lp.y = lp.y.coerceIn(dp(24f).toInt(), maxY)
-        ValueAnimator.ofInt(lp.x, target).apply {
-            duration = 350; interpolator = OvershootInterpolator(1.2f)
-            addUpdateListener { lp.x = it.animatedValue as Int; runCatching { wm.updateViewLayout(v, lp) } }
-            start()
-        }
-        prefs.edit().putInt("x", target).putInt("y", lp.y).apply()
+    /** 放手：停在原地；拖出螢幕的部分收回來，記住位置。 */
+    private fun settle(v: View, lp: WindowManager.LayoutParams) {
+        lp.x = insideX(lp.x, lp.width); lp.y = insideY(lp.y, lp.height)
+        runCatching { wm.updateViewLayout(v, lp) }
+        prefs.edit().putInt("x", lp.x).putInt("y", lp.y).apply()
     }
 
     private fun face(): View? = bubble?.getChildAt(0)
