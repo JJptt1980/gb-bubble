@@ -1,0 +1,5 @@
+edge-tts
+opencc-python-reimplemented
+websockets
+numpy
+mlx-audio==0.6.12

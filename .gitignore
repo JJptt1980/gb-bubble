@@ -1,0 +1,10 @@
+build/
+.gradle/
+local.properties
+*.apk
+.idea/
+mac/.venv/
+mac/models/
+mac/local.json
+__pycache__/
+.DS_Store
