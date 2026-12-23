@@ -42,9 +42,23 @@ class MainActivity : ComponentActivity() {
     private var tick by mutableIntStateOf(0)
     private var sample: android.media.MediaPlayer? = null
     override fun onDestroy() { sample?.release(); sample = null; super.onDestroy() }
-    private val askPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> answered(Manifest.permission.RECORD_AUDIO, ok) }
+    private val askNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> answered(Manifest.permission.POST_NOTIFICATIONS, ok) }
 
-    override fun onResume() { super.onResume(); tick++ }
+    /** 被拒絕而且系統不會再跳視窗（不再詢問）：帶去系統的 App 設定頁。 */
+    private fun answered(p: String, ok: Boolean) {
+        tick++
+        if (!ok && !shouldShowRequestPermissionRationale(p))
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    }
+
+    /** 泡泡開著時叫服務重看一次（換造型、剛開麥克風）；沒開就不要把它叫出來。 */
+    private fun refreshBubble() {
+        if (BubbleService.running && Settings.canDrawOverlays(this)) startForegroundService(Intent(this, BubbleService::class.java))
+    }
+
+    // 從系統設定開完麥克風回來，或系統背景重開後只剩泡泡：畫面在前面時把耳朵接回去
+    override fun onResume() { super.onResume(); tick++; refreshBubble() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,9 +105,9 @@ class MainActivity : ComponentActivity() {
                     startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                 }
                 PermRow("麥克風", "按 🎤 用講的", mic) {
-                    if (shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO) || !mic) askPerm.launch(Manifest.permission.RECORD_AUDIO)
+                    askMic.launch(Manifest.permission.RECORD_AUDIO)
                 }
-                PermRow("通知", "常駐通知，泡泡才不會被系統關掉", notif) { askPerm.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                PermRow("通知", "常駐通知，泡泡才不會被系統關掉", notif) { askNotif.launch(Manifest.permission.POST_NOTIFICATIONS) }
             }
 
             Button(
@@ -113,7 +127,7 @@ class MainActivity : ComponentActivity() {
                                 .border(2.dp, if (l == look) Color(0xFF3DDC84) else Color.Transparent, RoundedCornerShape(16.dp))
                                 .clickable {
                                     look = l; Look.set(this@MainActivity, l); voice = Voice.get(this@MainActivity, l)
-                                    if (overlay) startForegroundService(Intent(this@MainActivity, BubbleService::class.java))
+                                    refreshBubble()
                                 }.padding(10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {

@@ -20,54 +20,70 @@ object Brain {
     fun setOverride(c: Context, v: String) = prefs(c).edit().putString("override", v.trim()).apply()
     fun lastOkAt(c: Context) = prefs(c).getLong("ok_at", 0L)
     fun hosts(c: Context) =
-        (listOf(override(c), prefs(c).getString("last", "") ?: "") + AUTO).filter { it.isNotBlank() }.distinct()
+        (listOf(cleanHost(override(c)), prefs(c).getString("last", "") ?: "") + AUTO).filter { it.isNotBlank() }.distinct()
 
-    private fun call(c: Context, path: String, body: String?, timeoutMs: Int): String {
-        var err: Exception? = null
-        for (h in hosts(c)) {
-            try {
-                val conn = URL("http://$h:$PORT$path").openConnection() as HttpURLConnection
-                conn.connectTimeout = 2500; conn.readTimeout = timeoutMs
-                if (body != null) {
-                    conn.requestMethod = "POST"; conn.doOutput = true
-                    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    conn.outputStream.use { it.write(body.toByteArray()) }
-                }
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
-                prefs(c).edit().putString("last", h).putLong("ok_at", System.currentTimeMillis()).apply()
-                return text
-            } catch (e: Exception) { err = e }
+    /** 先連上才算數；連上之後要不要換下一個位址，看 tryHosts 的規則。 */
+    private fun connect(url: String, connectMs: Int, readMs: Int, post: Int = -1, type: String = ""): HttpURLConnection {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = connectMs; conn.readTimeout = readMs
+        if (post >= 0) {
+            conn.requestMethod = "POST"; conn.doOutput = true
+            conn.setFixedLengthStreamingMode(post)   // 系統不會自己偷偷重送
+            conn.setRequestProperty("Content-Type", type)
         }
-        throw err ?: IllegalStateException("沒有可用的 Mac 位址")
+        conn.connect()
+        return conn
     }
 
+    /** 送出（有 body 才 POST）並取回文字。 */
+    fun exchange(hosts: List<String>, port: Int, path: String, body: ByteArray?, type: String, readMs: Int, onOk: (String) -> Unit = {}): String =
+        tryHosts(hosts, body == null, { h -> connect("http://$h:$port$path", 2500, readMs, body?.size ?: -1, type) }) { h, conn ->
+            try {
+                if (body != null) conn.outputStream.use { it.write(body) }
+                if (conn.responseCode == 404) throw NotOurServer()
+                conn.inputStream.bufferedReader().use { it.readText() }.also { onOk(h) }
+            } finally { conn.disconnect() }
+        }
+
+    private fun call(c: Context, path: String, body: String?, timeoutMs: Int) =
+        exchange(hosts(c), PORT, path, body?.toByteArray(), "application/json; charset=utf-8", timeoutMs) { h ->
+            prefs(c).edit().putString("last", h).putLong("ok_at", System.currentTimeMillis()).apply()
+        }
+
     fun chat(c: Context, text: String): Reply {
-        val j = JSONObject(call(c, "/chat", JSONObject().put("text", text).toString(), 60_000))
+        // Mac 那邊換備援 AI 最久要八十幾秒；等滿也不重送
+        val j = JSONObject(call(c, "/chat", JSONObject().put("text", text).toString(), 90_000))
         return Reply(j.optString("reply", "（沒有回覆）"), j.optBoolean("forwarded", false))
     }
 
     /** 台灣腔即時語音：24kHz 單聲道 pcm，邊收邊交給 sink（回 false 就停）。失敗丟例外。 */
     fun say(c: Context, text: String, voice: String, sink: (ByteArray, Int) -> Boolean) {
-        val conn = URL("http://${hosts(c).first()}:$PORT/say?voice=$voice&text=" + java.net.URLEncoder.encode(text, "UTF-8")).openConnection() as HttpURLConnection
-        conn.connectTimeout = 1500; conn.readTimeout = 25000   // 等久一點，免得改用俏皮，聽起來像換人
-        try {
-            conn.inputStream.use { i ->
-                val b = ByteArray(4800)
-                while (true) {
-                    var n = 0
-                    while (n < b.size) { val r = i.read(b, n, b.size - n); if (r < 0) break; n += r }
-                    if (n < 2 || !sink(b, n and 1.inv())) return
+        val path = "/say?voice=$voice&text=" + java.net.URLEncoder.encode(text, "UTF-8")
+        // 讀取等久一點，免得改用俏皮，聽起來像換人
+        tryHosts(hosts(c), false, { h -> connect("http://$h:$PORT$path", 1500, 25_000) }) { _, conn ->
+            try {
+                if (conn.responseCode == 404) throw NotOurServer()
+                conn.inputStream.use { i ->
+                    val b = ByteArray(4800)
+                    while (true) {
+                        var n = 0
+                        while (n < b.size) { val r = i.read(b, n, b.size - n); if (r < 0) break; n += r }
+                        if (n < 2 || !sink(b, n and 1.inv())) break
+                    }
                 }
-            }
-        } finally { conn.disconnect() }
+            } finally { conn.disconnect() }
+        }
     }
 
     /** 台灣女聲 mp3（Mac 轉微軟免費語音）；失敗就丟例外，由呼叫端改用手機內建語音。 */
     fun voice(c: Context, text: String, out: java.io.File, voice: String = "") {
-        val h = hosts(c).first()
-        val conn = URL("http://$h:$PORT/tts?voice=$voice&text=" + java.net.URLEncoder.encode(text, "UTF-8")).openConnection() as HttpURLConnection
-        conn.connectTimeout = 1500; conn.readTimeout = 6000
-        conn.inputStream.use { i -> out.outputStream().use { i.copyTo(it) } }
+        val path = "/tts?voice=$voice&text=" + java.net.URLEncoder.encode(text, "UTF-8")
+        tryHosts(hosts(c), false, { h -> connect("http://$h:$PORT$path", 1500, 6000) }) { _, conn ->
+            try {
+                if (conn.responseCode == 404) throw NotOurServer()
+                conn.inputStream.use { i -> out.outputStream().use { i.copyTo(it) } }
+            } finally { conn.disconnect() }
+        }
         if (out.length() < 500) throw IllegalStateException("語音是空的")
     }
 

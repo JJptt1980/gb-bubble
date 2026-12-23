@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 講話動畫是用名字找的（Look.talks），程式裡沒有直接引用，正式版瘦身會整批刪掉 -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/office_talk_*,@drawable/bolt_talk_*" />

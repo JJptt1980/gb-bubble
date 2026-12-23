@@ -6,8 +6,6 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.sqrt
@@ -19,18 +17,19 @@ import kotlin.math.sqrt
  * BARGE＝GB子 在講話，但有人插嘴就叫她停（onBarge）、直接接著聽。對話期間用會消回音的麥克風，才不會聽到她自己。
  */
 class Ears(private val ctx: Context, private val onWake: () -> Unit, private val onSentence: (String) -> Unit,
-           private val onLevel: (Float) -> Unit = {}, private val onListenTimeout: () -> Unit = {}, private val onBarge: () -> Unit = {}) {
+           private val onLevel: (Float) -> Unit = {}, private val onListenTimeout: () -> Unit = {}, private val onBarge: () -> Unit = {},
+           private val onDeaf: () -> Unit = {}) {
     enum class Mode { WAKE, LISTEN, MUTE, BARGE }
+    private val modes = Generation()   // 辨識要好幾秒，回來時模式換過就丟掉結果
     @Volatile var mode = Mode.WAKE
-        set(v) { field = v; if (v == Mode.LISTEN) listenSince = System.currentTimeMillis() else pending = "" }
+        set(v) { if (v != field) modes.next(); field = v; if (v == Mode.LISTEN) listenSince = System.currentTimeMillis() else pending = "" }
     @Volatile private var pending = ""       // 還沒講完的前半句，等後半句接上
     @Volatile private var pendingAt = 0L
-    @Volatile private var running = false
     @Volatile private var listenSince = 0L
     @Volatile private var talking = false
     /** 還會聽多久（1＝剛開始，0＝時間到）；正在講話時不倒數。 */
     fun listenLeft(): Float = if (talking) 1f else if (pending.isNotEmpty()) (1f - (System.currentTimeMillis() - pendingAt) / MORE_MS.toFloat()).coerceIn(0f, 1f) else (1f - (System.currentTimeMillis() - listenSince) / LISTEN_MS.toFloat()).coerceIn(0f, 1f)
-    private var thread: Thread? = null
+    @Volatile private var thread: Thread? = null   // 目前這一條；換掉或清空＝舊的該收工了
 
     companion object {
         const val RATE = 16000
@@ -49,19 +48,30 @@ class Ears(private val ctx: Context, private val onWake: () -> Unit, private val
         fun isWake(t: String) = (t.length <= 20 && CALL.containsMatchIn(t.trim())) || (t.length <= 24 && NAME.containsMatchIn(t))
     }
 
-    @SuppressLint("MissingPermission")
     fun start() {
-        if (running) return
-        running = true
-        thread = Thread({ loop() }, "ears").apply { start() }
+        if (thread?.isAlive == true) return
+        val t = Thread({ loop() }, "ears")
+        thread = t
+        t.start()
     }
 
-    fun stop() { running = false; thread?.interrupt(); thread = null }
+    fun stop() { val t = thread; thread = null; t?.interrupt() }
+
+    private fun close(r: AudioRecord?) { if (r != null) { runCatching { r.stop() }; r.release() } }
+
+    /** 等你開口等太久：回去待命。 */
+    private fun expireListen() {
+        if (mode == Mode.LISTEN && !talking && pending.isEmpty() && System.currentTimeMillis() - listenSince > LISTEN_MS) {
+            mode = Mode.WAKE; onListenTimeout()
+        }
+    }
 
     @SuppressLint("MissingPermission")
     private fun loop() {
+        val me = Thread.currentThread()
         var chatMic = false
-        var rec = open(false) ?: run { running = false; return }
+        var rec: AudioRecord? = null
+        var fails = 0                              // 麥克風連續失敗幾次
         var echo = 0.0; var since = 0L; var barging = false   // 她講話時，麥克風裡剩多少她自己的聲音
         val frame = ShortArray(RATE / 50)          // 20ms 一格
         var noise = 300.0                          // 環境噪音（慢慢學）
@@ -69,16 +79,21 @@ class Ears(private val ctx: Context, private val onWake: () -> Unit, private val
         val pre = ArrayDeque<ShortArray>()         // 講話前 300ms 也要留，免得切掉第一個字
         talking = false; var silentFrames = 0; var voicedFrames = 0
         try {
-            while (running) {
+            while (thread === me) {
                 val want = mode != Mode.WAKE   // 對話中換成會消回音的麥克風，回去待命再換回來
-                if (want != chatMic) {
-                    runCatching { rec.stop() }; rec.release()
-                    chatMic = want
-                    rec = open(want) ?: open(false) ?: return
+                if (rec != null && want != chatMic) { close(rec); rec = null }
+                if (rec == null) { chatMic = want; rec = open(want) ?: if (want) open(false) else null }
+                val n = rec?.read(frame, 0, frame.size) ?: -1
+                if (n == 0) { Thread.sleep(10); continue }
+                if (n < 0) {   // 開不起來或壞掉：放掉、等一下重開，不空轉
+                    close(rec); rec = null
+                    speech.reset(); pre.clear(); talking = false; voicedFrames = 0
+                    expireListen()
+                    Thread.sleep(backoffMs(++fails))
+                    continue
                 }
-                val n = rec.read(frame, 0, frame.size)
-                if (n <= 0) continue
-                if (mode == Mode.MUTE) { talking = false; speech.reset(); pre.clear(); barging = false; continue }
+                fails = 0
+            if (mode == Mode.MUTE) { talking = false; speech.reset(); pre.clear(); barging = false; continue }
                 if (mode == Mode.BARGE) {
                     if (!barging) { barging = true; talking = false; speech.reset(); pre.clear(); voicedFrames = 0; echo = 0.0; since = 0L }
                     val r = rms(frame, n)
@@ -103,9 +118,7 @@ class Ears(private val ctx: Context, private val onWake: () -> Unit, private val
                 if (mode == Mode.LISTEN && !talking && pending.isNotEmpty() && System.currentTimeMillis() - pendingAt > MORE_MS) {
                     val t = pending; mode = Mode.MUTE; onSentence(t); continue   // 等不到後半句，就照目前的回答
                 }
-                if (mode == Mode.LISTEN && !talking && pending.isEmpty() && System.currentTimeMillis() - listenSince > LISTEN_MS) {
-                    mode = Mode.WAKE; onListenTimeout()
-                }
+                expireListen()
                 val rms = rms(frame, n)
                 onLevel((rms / 3000.0).coerceIn(0.0, 1.0).toFloat())
                 // 已經在講話時門檻放低，講到後面變小聲才不會被當成講完
@@ -128,8 +141,9 @@ class Ears(private val ctx: Context, private val onWake: () -> Unit, private val
                     }
                 }
             }
+        } catch (_: InterruptedException) {
         } finally {
-            runCatching { rec.stop() }; rec.release()
+            close(rec)
         }
     }
 
@@ -152,14 +166,20 @@ class Ears(private val ctx: Context, private val onWake: () -> Unit, private val
         if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); return null }
         if (chat && android.media.audiofx.AcousticEchoCanceler.isAvailable())
             runCatching { android.media.audiofx.AcousticEchoCanceler.create(r.audioSessionId)?.enabled = true }
-        r.startRecording()
+        runCatching { r.startRecording() }
+        if (r.recordingState != AudioRecord.RECORDSTATE_RECORDING) { r.release(); return null }
         return r
     }
 
     private fun handle(pcm: ByteArray) {
         val m = mode
         if (m == Mode.MUTE || m == Mode.BARGE) return
-        val text = runCatching { asr(pcm) }.getOrNull()?.trim().orEmpty()
+        val mark = modes.mark()
+        val heard = runCatching { asr(pcm) }
+        // 辨識的時候被關掉、取消或換了一輪對話：這句不算
+        if (thread !== Thread.currentThread() || !modes.isCurrent(mark)) return
+        if (heard.isFailure && m == Mode.LISTEN) onDeaf()
+        val text = heard.getOrNull()?.trim().orEmpty()
         if (text.isEmpty()) return
         when (m) {
             Mode.WAKE -> if (isWake(text)) onWake()
@@ -185,19 +205,7 @@ class Ears(private val ctx: Context, private val onWake: () -> Unit, private val
 
     /** 送 Mac 語音辨識（跟輸入法同一個服務），回傳台灣繁體文字。 */
     private fun asr(pcm: ByteArray): String {
-        val body = wav(pcm)
-        var err: Exception? = null
-        for (h in Brain.hosts(ctx)) {
-            try {
-                val c = URL("http://$h:$ASR_PORT/asr").openConnection() as HttpURLConnection
-                c.connectTimeout = 2500; c.readTimeout = 20_000
-                c.requestMethod = "POST"; c.doOutput = true
-                c.setRequestProperty("Content-Type", "audio/wav")
-                c.outputStream.use { it.write(body) }
-                val raw = c.inputStream.bufferedReader().use { it.readText() }
-                return runCatching { org.json.JSONObject(raw).optString("text", raw) }.getOrDefault(raw)
-            } catch (e: Exception) { err = e }
-        }
-        throw err ?: IllegalStateException("連不到 Mac")
+        val raw = Brain.exchange(Brain.hosts(ctx), ASR_PORT, "/asr", wav(pcm), "audio/wav", 20_000)
+        return runCatching { org.json.JSONObject(raw).optString("text", raw) }.getOrDefault(raw)
     }
 }

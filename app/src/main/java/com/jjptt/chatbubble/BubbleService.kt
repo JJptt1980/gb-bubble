@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -35,6 +36,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.res.ResourcesCompat
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Locale
 import kotlin.math.abs
 
@@ -68,6 +71,9 @@ class BubbleService : Service() {
     private var talk: Job? = null
     private var count: ValueAnimator? = null
     private var busy = 0   // 正在等的回覆數
+    private val turns = Mutex()          // 一句一句送，回覆才不會前後顛倒
+    private val cancels = Generation()   // 使用者叫停一次就換代：之前問的回覆只留文字、不出聲
+    private val summons = Generation()
 
     private val font by lazy { ResourcesCompat.getFont(this, R.font.jj_sans_regular) ?: Typeface.DEFAULT }
     private val fontBold by lazy { ResourcesCompat.getFont(this, R.font.jj_sans_bold) ?: Typeface.DEFAULT_BOLD }
@@ -78,6 +84,7 @@ class BubbleService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        running = true
         wm = getSystemService(WindowManager::class.java)
         inboxSince = prefs.getLong("inbox_since", System.currentTimeMillis())
         getSharedPreferences("settings", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(sizeListener)
@@ -89,32 +96,58 @@ class BubbleService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
-        val micOk = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        startForeground(NOTIF_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
-            (if (micOk) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0))
+        val micOk = goForeground()
+        if (micOk == null) { stopSelf(); return START_NOT_STICKY }
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
         val picked = Look.get(this)
-        if (picked != look) { look = picked; lastSummon = 0L; if (bubble != null) dismiss() }   // 換人：馬上換臉，下次播完整出場
-        if (bubble == null) { addBubble(); startInboxPolling() }
-        if (micOk && ears == null) ears = Ears(this,
-            onWake = { main.post { summon() } },
-            onSentence = { t -> main.post { ask(t) } },
-            onLevel = { v -> if (ears?.mode == Ears.Mode.LISTEN) main.post { faceImg?.let { val k = 1f + v * 0.25f; it.scaleX = k; it.scaleY = k } } },
-            onListenTimeout = { main.post { dismiss() } },
-            onBarge = { main.post { hush() } }
-        ).also { it.start() }
+        if (picked != look) { look = picked; lastSummon = 0L; if (bubble != null) dismiss(byUser = false) }   // 換人：馬上換臉，下次播完整出場
+        if (bubble == null) { addBubble(); startInboxPolling() } else keepInside()
+        if (micOk) startEars()
         if (intent?.getBooleanExtra(EXTRA_OPEN, false) == true && panel == null) togglePanel()
         return START_STICKY
     }
 
-    private fun notification(): Notification {
+    private fun micGranted() = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /** 掛成前景服務。回 true＝可以收音；false＝只有泡泡；null＝系統完全不給掛。
+     *  Android 14 起從背景（被系統殺掉後自動重開）不准帶 microphone，先只帶 specialUse 回來。 */
+    private fun goForeground(): Boolean? {
+        if (micGranted() && runCatching {
+                startForeground(NOTIF_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            }.isSuccess) return true
+        if (ears != null) return false
+        return if (runCatching {
+                startForeground(NOTIF_ID, notification(deaf = micGranted()), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            }.isSuccess) false else null
+    }
+
+    private fun startEars() {
+        if (ears != null) return
+        ears = Ears(this,
+            onWake = { main.post { summon() } },
+            onSentence = { t -> main.post { ask(t) } },
+            onLevel = { v -> if (ears?.mode == Ears.Mode.LISTEN) main.post { faceImg?.let { val k = 1f + v * 0.25f; it.scaleX = k; it.scaleY = k } } },
+            onListenTimeout = { main.post { dismiss(byUser = false) } },
+            onBarge = { main.post { hush() } },
+            onDeaf = { main.post { deaf() } }
+        ).also { it.start() }
+    }
+
+    /** 聽到了但送不到 Mac 辨識：講一聲，不要默默沒反應。 */
+    private fun deaf() {
+        if (!active) return
+        addMsg(false, "Mac 暫時連不上，等一下再試。", save = false)
+        speak("主人，我連不到 Mac，等一下再試。")
+    }
+
+    private fun notification(deaf: Boolean = false): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH, "聊天泡泡常駐", NotificationManager.IMPORTANCE_MIN))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CH)
             .setSmallIcon(android.R.drawable.sym_action_chat)
             .setContentTitle("GB子 在身邊")
-            .setContentText("喊「出來吧，迴音 ACT2」或點她")
+            .setContentText(if (deaf) "現在聽不到喊聲，點這裡打開一次就好" else "喊「出來吧，迴音 ACT2」或點她")
             .setContentIntent(open)
             .build()
     }
@@ -175,8 +208,26 @@ class BubbleService : Service() {
     private fun bubblePx() = dp((128f + 2 * PAD) * zoom).toInt()
     /** 12-20 使用者：「只能靠邊，能不能隨意拖曳」→ 放哪就停哪，只擋住圓框不跑出螢幕（四周透明留白可以超出去）。 */
     private val over get() = dp(PAD * zoom - 6f).toInt().coerceAtLeast(0)
-    private fun insideX(x: Int, size: Int) = x.coerceIn(-over, resources.displayMetrics.widthPixels - size + over)
-    private fun insideY(y: Int, size: Int) = y.coerceIn(-over, resources.displayMetrics.heightPixels - size + over)
+    private fun insideX(x: Int, size: Int) = clampPos(x, resources.displayMetrics.widthPixels, size, over)
+    private fun insideY(y: Int, size: Int) = clampPos(y, resources.displayMetrics.heightPixels, size, over)
+
+    /** 轉螢幕、摺疊機開合後：從使用者放的位置重新夾回螢幕內（不改存的位置，轉回來就回原位）。 */
+    private fun keepInside() {
+        val v = bubble ?: return; val lp = bubbleLp ?: return
+        lp.x = insideX(prefs.getInt("x", lp.x), lp.width); lp.y = insideY(prefs.getInt("y", lp.y), lp.height)
+        runCatching { wm.updateViewLayout(v, lp) }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        keepInside()
+        panel?.let { p ->
+            val lp = p.layoutParams as WindowManager.LayoutParams
+            val m = resources.displayMetrics
+            lp.width = (m.widthPixels * 0.92f).toInt(); lp.height = (m.heightPixels * 0.55f).toInt()
+            runCatching { wm.updateViewLayout(p, lp) }
+        }
+    }
 
     /** 設定頁拉大小時馬上跟著變，中心不動。 */
     private val sizeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == BubbleSize.KEY) resize() }
@@ -274,7 +325,7 @@ class BubbleService : Service() {
         }
         input = et
         row.addView(et, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(pill("🎤", "#3DDC84") { listen() }, LinearLayout.LayoutParams(dp(48f).toInt(), dp(48f).toInt()).apply { marginStart = dp(8f).toInt() })
+        row.addView(pill("🎤", "#3DDC84") { micButton() }, LinearLayout.LayoutParams(dp(48f).toInt(), dp(48f).toInt()).apply { marginStart = dp(8f).toInt() })
         row.addView(pill("送出", "#5B7CFA") { send() }, LinearLayout.LayoutParams(-2, dp(48f).toInt()).apply { marginStart = dp(8f).toInt() })
         root.addView(row)
 
@@ -345,23 +396,33 @@ class BubbleService : Service() {
     private fun ask(t: String) {
         addMsg(true, t)
         busy++; setBouncing(true); refreshStatus(); ring(Color.parseColor("#FFB020"))
+        val mark = cancels.mark()
         scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { Brain.chat(this@BubbleService, t) } }
+            val r = turns.withLock { withContext(Dispatchers.IO) { runCatching { Brain.chat(this@BubbleService, t) } } }
             if (r.getOrNull()?.forwarded == true) askedBoss = System.currentTimeMillis()
             busy--
-            r.onSuccess { addMsg(false, it.text); speak(it.text) }
+            val wanted = cancels.isCurrent(mark)
+            r.onSuccess { addMsg(false, it.text); if (wanted) speak(it.text) else if (busy == 0) setBouncing(false) }
                 .onFailure {
                     val at = Brain.lastOkAt(this@BubbleService)
                     val last = if (at == 0L) "" else "（最後成功 " + java.text.SimpleDateFormat("HH:mm", Locale.TAIWAN).format(at) + "）"
                     addMsg(false, "Mac 暫時連不上$last，等一下再試。", save = false)
                     if (busy == 0) setBouncing(false)
-                    speak("主人，我連不到 Mac，等一下再試。")
+                    if (wanted) speak("主人，我連不到 Mac，等一下再試。")
                 }
             refreshStatus()
         }
     }
 
     // ───── 語音 ─────
+    /** 按 🎤：沒麥克風可用就帶去設定頁（打開 App 也會把耳朵接回來）。 */
+    private fun micButton() {
+        if (micGranted() && ears == null && goForeground() == true) startEars()
+        if (ears != null) { listen(); return }
+        status?.text = "請先到設定頁開麥克風"
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
     private fun listen() {
         val e = ears ?: return
         tts?.stop()
@@ -375,6 +436,8 @@ class BubbleService : Service() {
     private fun summon() {
         val f = faceImg ?: return
         if (active) return
+        if (ears == null && micGranted() && goForeground() == true) startEars()
+        val mine = summons.next()
         active = true
         breath?.pause()
         talk?.cancel()
@@ -391,7 +454,7 @@ class BubbleService : Service() {
                     android.graphics.ImageDecoder.decodeDrawable(android.graphics.ImageDecoder.createSource(resources, if (quick) look.quick else look.wake))
                 }.getOrNull()
             } as? android.graphics.drawable.AnimatedImageDrawable
-            if (!active) return@launch
+            if (!active || !summons.isCurrent(mine)) return@launch
             val greet = { if (active) { f.setImageDrawable(awake); breath?.resume(); if (sound == 0) speak("", preset = voice.greet) } }
             if (anim == null) greet() else {
                 anim.repeatCount = 0
@@ -442,7 +505,7 @@ class BubbleService : Service() {
                 }
             }
             spoken(thenListen)
-        }
+        }.also { it.cancelAlso(before) }
     }
 
     /** 邊收邊播 Mac 送來的即時語音；一點聲音都沒拿到就回 false，改用備援。 */
@@ -473,7 +536,7 @@ class BubbleService : Service() {
                 delay(left + 120)
             }
             frames > 0
-        } finally { playing = null; track.release() }
+        } finally { if (playing === track) playing = null; track.release() }
     }
 
     /** 播一段講話動畫，播完接另一段不同的，直到講完。 */
@@ -558,6 +621,7 @@ class BubbleService : Service() {
     private suspend fun pollInbox() {
         val notes = withContext(Dispatchers.IO) { runCatching { Brain.inbox(this@BubbleService, inboxSince) }.getOrNull() } ?: return
         for (n in notes) {
+            if (n.ts <= inboxSince) continue   // 開對話框和定時查同時跑，同一則不念兩次
             inboxSince = maxOf(inboxSince, n.ts)
             addMsg(false, "【總機】" + n.text)
             speak(n.text)
@@ -579,7 +643,8 @@ class BubbleService : Service() {
     }
 
     /** 回去待命：8 秒沒講話、或再點她一下。 */
-    private fun dismiss() {
+    private fun dismiss(byUser: Boolean = true) {
+        if (byUser) cancels.next()
         active = false
         ears?.mode = Ears.Mode.WAKE
         talk?.cancel(); talk = null
@@ -621,6 +686,7 @@ class BubbleService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         getSharedPreferences("settings", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(sizeListener)
         ears?.stop(); ears = null
         scope.cancel()
@@ -633,6 +699,8 @@ class BubbleService : Service() {
     }
 
     companion object {
+        @Volatile var running = false   // 泡泡服務開著嗎（設定頁用）
+            private set
         const val NOTIF_ID = 7101
         const val CH = "bubble"
         const val ACTION_STOP = "com.jjptt.chatbubble.STOP"
