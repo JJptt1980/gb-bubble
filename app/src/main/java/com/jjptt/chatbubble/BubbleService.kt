@@ -49,6 +49,7 @@ class BubbleService : Service() {
     private var bubble: FrameLayout? = null
     private var bubbleLp: WindowManager.LayoutParams? = null
     private var panel: View? = null
+    private var trash: TextView? = null
     private var list: LinearLayout? = null
     private var scroll: ScrollView? = null
     private var input: EditText? = null
@@ -149,6 +150,8 @@ class BubbleService : Service() {
             .setContentTitle("GB子 在身邊")
             .setContentText(if (deaf) "現在聽不到喊聲，點這裡打開一次就好" else "喊「出來吧」或點她")
             .setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, "關閉泡泡",
+                PendingIntent.getService(this, 1, Intent(this, BubbleService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)).build())
             .build()
     }
 
@@ -187,12 +190,18 @@ class BubbleService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - sx; val dy = e.rawY - sy
                     if (abs(dx) > 12 || abs(dy) > 12) { moved = true; main.removeCallbacks(longPress) }
-                    if (moved) { lp.x = ox + dx.toInt(); lp.y = oy + dy.toInt(); runCatching { wm.updateViewLayout(v, lp) } }
+                    if (moved) {
+                        lp.x = ox + dx.toInt(); lp.y = oy + dy.toInt(); runCatching { wm.updateViewLayout(v, lp) }
+                        showTrash(); aimTrash(e.rawX, e.rawY)
+                    }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     main.removeCallbacks(longPress)
                     face.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
-                    if (moved) settle(v, lp)
+                    val drop = moved && e.action == MotionEvent.ACTION_UP && aimTrash(e.rawX, e.rawY)
+                    hideTrash()
+                    if (drop) stopSelf()
+                    else if (moved) settle(v, lp)
                     else if (e.action == MotionEvent.ACTION_UP && !longed) { if (panel != null) closePanel() else if (active) dismiss() else summon() }
                 }
             }
@@ -205,6 +214,33 @@ class BubbleService : Service() {
 
     /** 臉 128dp＋四周留白（跳動和放大才不會被切），再乘上設定裡選的大小。 */
     private val zoom get() = BubbleSize.get(this) / 100f
+    // ───── 拖到下面的 ✕ 就關掉 ─────
+    private fun showTrash() {
+        if (trash != null) return
+        val t = TextView(this).apply {
+            text = "✕"; setTextColor(Color.WHITE); textSize = 28f; gravity = Gravity.CENTER
+            contentDescription = "拖到這裡關閉泡泡"
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#CC3A3A3C")) }
+        }
+        val size = dp(72f).toInt()
+        val lp = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dp(48f).toInt() }
+        if (runCatching { wm.addView(t, lp) }.isSuccess) trash = t
+    }
+
+    /** 手指有沒有拖到 ✕ 上；有就變紅放大。 */
+    private fun aimTrash(x: Float, y: Float): Boolean {
+        val t = trash ?: return false
+        if (t.width == 0) return false
+        val at = IntArray(2); t.getLocationOnScreen(at)
+        val hit = overTrash(x, y, at[0] + t.width / 2f, at[1] + t.height / 2f, dp(64f))
+        (t.background as GradientDrawable).setColor(Color.parseColor(if (hit) "#FFFF3B30" else "#CC3A3A3C"))
+        return hit
+    }
+
+    private fun hideTrash() { trash?.let { runCatching { wm.removeView(it) } }; trash = null }
+
     private fun bubblePx() = dp((128f + 2 * PAD) * zoom).toInt()
     /** 12-20 使用者：「只能靠邊，能不能隨意拖曳」→ 放哪就停哪，只擋住圓框不跑出螢幕（四周透明留白可以超出去）。 */
     private val over get() = dp(PAD * zoom - 6f).toInt().coerceAtLeast(0)
@@ -694,6 +730,7 @@ class BubbleService : Service() {
         recognizer?.destroy(); tts?.shutdown()
         panel?.let { runCatching { wm.removeView(it) } }
         bubble?.let { runCatching { wm.removeView(it) } }
+        hideTrash()
         bubble = null; panel = null
         super.onDestroy()
     }

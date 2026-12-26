@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
         val mic = has(Manifest.permission.RECORD_AUDIO)
         val notif = has(Manifest.permission.POST_NOTIFICATIONS)
         val settings = getSharedPreferences("settings", MODE_PRIVATE)
+        var shown by remember(tick) { mutableStateOf(BubbleService.running) }
         var speak by remember { mutableStateOf(settings.getBoolean("speak", true)) }
         var look by remember { mutableStateOf(Look.get(this)) }
         var voice by remember { mutableStateOf(Voice.get(this, look)) }
@@ -98,7 +99,7 @@ class MainActivity : ComponentActivity() {
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text("聊天泡泡", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Text("喊「出來吧」，或點她一下。", color = Color(0xB3FFFFFF), fontSize = 15.sp)
+            Text("喊「出來吧」，或點她一下。要關掉，把她拖到畫面下面的 ✕。", color = Color(0xB3FFFFFF), fontSize = 15.sp)
 
             Card("權限") {
                 PermRow("懸浮窗", "泡泡要浮在其他 App 上面", overlay) {
@@ -112,12 +113,16 @@ class MainActivity : ComponentActivity() {
 
             Button(
                 onClick = {
-                    startForegroundService(Intent(this@MainActivity, BubbleService::class.java))
-                    moveTaskToBack(true)
+                    if (shown) {
+                        startService(Intent(this@MainActivity, BubbleService::class.java).setAction(BubbleService.ACTION_STOP)); shown = false
+                    } else {
+                        startForegroundService(Intent(this@MainActivity, BubbleService::class.java)); shown = true
+                        moveTaskToBack(true)
+                    }
                 },
-                enabled = overlay,
+                enabled = overlay || shown,
                 modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(28.dp)
-            ) { Text(if (overlay) "顯示泡泡" else "先開「懸浮窗」才能顯示泡泡", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+            ) { Text(if (shown) "關閉泡泡" else if (overlay) "顯示泡泡" else "先開「懸浮窗」才能顯示泡泡", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
             Card("選哪一個 GB子") {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Look.entries.forEach { l ->
@@ -164,10 +169,6 @@ class MainActivity : ComponentActivity() {
                 }
                 Text("點一下就會試聽。連不到 Mac 時會改用別的聲音。", color = Color(0x99FFFFFF), fontSize = 13.sp)
             }
-            OutlinedButton(
-                onClick = { startService(Intent(this@MainActivity, BubbleService::class.java).setAction(BubbleService.ACTION_STOP)) },
-                modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)
-            ) { Text("收起泡泡") }
 
             Card("設定") {
                 Row(verticalAlignment = Alignment.CenterVertically) {

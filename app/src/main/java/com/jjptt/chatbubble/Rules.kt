@@ -56,3 +56,6 @@ fun Job.cancelAlso(before: Job?) {
  *  有的手機收音很小：一般講話的音量才 260 上下（背景 13），原本寫死 500 會整句被當成雜音，喊不出來。 */
 fun isLoud(rms: Double, noise: Double, talking: Boolean) =
     if (talking) rms > maxOf(noise * 1.7, 50.0) else rms > maxOf(noise * 2.5, 80.0)
+
+/** 手指拖到「✕」附近了嗎（x、y 手指，cx、cy ✕ 的中心，r 容許距離）。 */
+fun overTrash(x: Float, y: Float, cx: Float, cy: Float, r: Float) = (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r

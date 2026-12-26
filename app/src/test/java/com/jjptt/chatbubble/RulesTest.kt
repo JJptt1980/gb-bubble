@@ -97,6 +97,13 @@ class RulesTest {
         assertFalse(Ears.unfinished("今天天氣如何"))
     }
 
+    @Test fun 拖到叉叉才關閉() {
+        assertTrue(overTrash(540f, 2200f, 540f, 2200f, 190f))
+        assertTrue(overTrash(640f, 2300f, 540f, 2200f, 190f))
+        assertFalse(overTrash(540f, 1900f, 540f, 2200f, 190f))
+        assertFalse(overTrash(100f, 2200f, 540f, 2200f, 190f))
+    }
+
     @Test fun 收音小的手機也聽得到講話() {
         assertTrue(isLoud(260.0, 13.0, false))    // 12-26 實機量到的講話音量
         assertTrue(isLoud(160.0, 13.0, true))     // 句尾變小聲
