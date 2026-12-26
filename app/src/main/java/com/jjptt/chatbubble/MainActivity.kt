@@ -101,16 +101,6 @@ class MainActivity : ComponentActivity() {
             Text("聊天泡泡", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
             Text("喊「出來吧」，或點她一下。要關掉，把她拖到畫面下面的 ✕。", color = Color(0xB3FFFFFF), fontSize = 15.sp)
 
-            Card("權限") {
-                PermRow("懸浮窗", "泡泡要浮在其他 App 上面", overlay) {
-                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                }
-                PermRow("麥克風", "按 🎤 用講的", mic) {
-                    askMic.launch(Manifest.permission.RECORD_AUDIO)
-                }
-                PermRow("通知", "常駐通知，泡泡才不會被系統關掉", notif) { askNotif.launch(Manifest.permission.POST_NOTIFICATIONS) }
-            }
-
             Button(
                 onClick = {
                     if (shown) {
@@ -123,6 +113,17 @@ class MainActivity : ComponentActivity() {
                 enabled = overlay || shown,
                 modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(28.dp)
             ) { Text(if (shown) "關閉泡泡" else if (overlay) "顯示泡泡" else "先開「懸浮窗」才能顯示泡泡", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+
+            Card("權限") {
+                PermRow("懸浮窗", "泡泡要浮在其他 App 上面", overlay) {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                }
+                PermRow("麥克風", "按 🎤 用講的", mic) {
+                    askMic.launch(Manifest.permission.RECORD_AUDIO)
+                }
+                PermRow("通知", "常駐通知，泡泡才不會被系統關掉", notif) { askNotif.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            }
+
             Card("選哪一個 GB子") {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Look.entries.forEach { l ->
