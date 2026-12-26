@@ -94,4 +94,12 @@ class RulesTest {
         assertTrue(Ears.unfinished("我想要然後"))
         assertFalse(Ears.unfinished("今天天氣如何"))
     }
+
+    @Test fun 收音小的手機也聽得到講話() {
+        assertTrue(isLoud(260.0, 13.0, false))    // 12-26 實機量到的講話音量
+        assertTrue(isLoud(160.0, 13.0, true))     // 句尾變小聲
+        assertFalse(isLoud(40.0, 13.0, false))    // 安靜時的小聲響
+        assertFalse(isLoud(700.0, 400.0, false))  // 很吵的地方，持續的背景音不算
+        assertTrue(isLoud(1200.0, 400.0, false))  // 吵的地方要講大聲一點
+    }
 }

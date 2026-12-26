@@ -122,7 +122,7 @@ class Ears(private val ctx: Context, private val onWake: () -> Unit, private val
                 val rms = rms(frame, n)
                 onLevel((rms / 3000.0).coerceIn(0.0, 1.0).toFloat())
                 // 已經在講話時門檻放低，講到後面變小聲才不會被當成講完
-                val loud = if (talking) rms > maxOf(noise * 1.7, 330.0) else rms > maxOf(noise * 2.5, 500.0)
+                val loud = isLoud(rms, noise, talking)
                 val chat = mode == Mode.LISTEN
                 if (!talking) {
                     if (!loud) noise = noise * 0.98 + rms * 0.02

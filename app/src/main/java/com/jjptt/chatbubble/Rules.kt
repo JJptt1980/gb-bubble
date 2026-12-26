@@ -51,3 +51,8 @@ class Generation {
 fun Job.cancelAlso(before: Job?) {
     if (before != null) invokeOnCompletion { if (it is CancellationException) before.cancel() }
 }
+
+/** 這一格（20ms）算不算有人在講話。主要跟背景音比，最低門檻只擋麥克風自己的底噪。
+ *  有的手機收音很小：一般講話的音量才 260 上下（背景 13），原本寫死 500 會整句被當成雜音，喊不出來。 */
+fun isLoud(rms: Double, noise: Double, talking: Boolean) =
+    if (talking) rms > maxOf(noise * 1.7, 90.0) else rms > maxOf(noise * 2.5, 140.0)
