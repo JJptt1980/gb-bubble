@@ -147,7 +147,7 @@ class BubbleService : Service() {
         return Notification.Builder(this, CH)
             .setSmallIcon(android.R.drawable.sym_action_chat)
             .setContentTitle("GB子 在身邊")
-            .setContentText(if (deaf) "現在聽不到喊聲，點這裡打開一次就好" else "喊「出來吧，迴音 ACT2」或點她")
+            .setContentText(if (deaf) "現在聽不到喊聲，點這裡打開一次就好" else "喊「出來吧」或點她")
             .setContentIntent(open)
             .build()
     }

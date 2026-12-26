@@ -41,11 +41,12 @@ class Ears(private val ctx: Context, private val onWake: () -> Unit, private val
         // 句尾是這些字＝還沒講完
         private val UNFINISHED = Regex("(然後|可是|但是|因為|所以|就是|還有|而且|如果|或者|或是|不過|那個|這個|的話|比如說?|例如|譬如說?|我想要?|我要|覺得|幫我|跟|和|把|讓|呃|嗯|[，、,])\\s*$")
         fun unfinished(t: String) = UNFINISHED.containsMatchIn(t)
-        // 喚醒詞「出來吧，迴音 ACT2」。照真實紀錄放寬：迴音→回應／火影／火音，ACT2→X2／F2，出來→Try。
+        // 喚醒詞「出來吧」（後面接「迴音 ACT2」也可以）。照真實紀錄放寬：迴音→回應／火影／火音，ACT2→X2／F2，出來→Try。
         // 開頭喊「出來吧」或講出她的名字都算；句子太長就不算（免得聊天時誤叫）。
         private val CALL = Regex("^[^\\p{L}\\p{N}]*(出[來来去]|try|去[來来]|初[來来])\\s*[吧把罷爸]", RegexOption.IGNORE_CASE)
         private val NAME = Regex("([迴回][音應应聲声]|火[影音焰應]|echo)[^\\p{L}\\p{N}]*(act|app|add|[xf]\\s*2|艾|阿克|二|2)", RegexOption.IGNORE_CASE)
-        fun isWake(t: String) = (t.length <= 20 && CALL.containsMatchIn(t.trim())) || (t.length <= 24 && NAME.containsMatchIn(t))
+        private val ONLY = Regex("^[^\\p{L}\\p{N}]*出[來来][^\\p{L}\\p{N}]*$")   // 尾音「吧」太輕沒聽到，整句只剩「出來」也算
+        fun isWake(t: String) = ONLY.matches(t) || (t.length <= 20 && CALL.containsMatchIn(t.trim())) || (t.length <= 24 && NAME.containsMatchIn(t))
     }
 
     fun start() {
@@ -175,7 +176,7 @@ class Ears(private val ctx: Context, private val onWake: () -> Unit, private val
         val m = mode
         if (m == Mode.MUTE || m == Mode.BARGE) return
         val mark = modes.mark()
-        val heard = runCatching { asr(pcm) }
+        val heard = runCatching { asr(pcm, m == Mode.WAKE) }
         // 辨識的時候被關掉、取消或換了一輪對話：這句不算
         if (thread !== Thread.currentThread() || !modes.isCurrent(mark)) return
         if (heard.isFailure && m == Mode.LISTEN) onDeaf()
@@ -204,8 +205,8 @@ class Ears(private val ctx: Context, private val onWake: () -> Unit, private val
     }
 
     /** 送 Mac 語音辨識（跟輸入法同一個服務），回傳台灣繁體文字。 */
-    private fun asr(pcm: ByteArray): String {
-        val raw = Brain.exchange(Brain.hosts(ctx), ASR_PORT, "/asr", wav(pcm), "audio/wav", 20_000)
+    private fun asr(pcm: ByteArray, wake: Boolean): String {
+        val raw = Brain.exchange(Brain.hosts(ctx), ASR_PORT, "/asr", wav(pcm), if (wake) "audio/wav; wake=1" else "audio/wav", 20_000)
         return runCatching { org.json.JSONObject(raw).optString("text", raw) }.getOrDefault(raw)
     }
 }

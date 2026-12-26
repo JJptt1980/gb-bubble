@@ -91,6 +91,8 @@ class RulesTest {
     @Test fun 喚醒詞和半句話的判斷照舊() {
         assertTrue(Ears.isWake("出來吧，迴音 ACT2"))
         assertFalse(Ears.isWake("今天天氣很好我們出去走走"))
+        for (t in listOf("出來吧", "出來吧！", "出來", "出來吧回應 act 2")) assertTrue(t, Ears.isWake(t))
+        for (t in listOf("出來玩", "回來吧", "好啊", "Try it out.")) assertFalse(t, Ears.isWake(t))
         assertTrue(Ears.unfinished("我想要然後"))
         assertFalse(Ears.unfinished("今天天氣如何"))
     }

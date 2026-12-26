@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity() {
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text("聊天泡泡", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Text("喊「出來吧，迴音 ACT2」，或點她一下。", color = Color(0xB3FFFFFF), fontSize = 15.sp)
+            Text("喊「出來吧」，或點她一下。", color = Color(0xB3FFFFFF), fontSize = 15.sp)
 
             Card("權限") {
                 PermRow("懸浮窗", "泡泡要浮在其他 App 上面", overlay) {
