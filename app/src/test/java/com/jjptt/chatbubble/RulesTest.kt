@@ -100,7 +100,8 @@ class RulesTest {
     @Test fun 收音小的手機也聽得到講話() {
         assertTrue(isLoud(260.0, 13.0, false))    // 12-26 實機量到的講話音量
         assertTrue(isLoud(160.0, 13.0, true))     // 句尾變小聲
-        assertFalse(isLoud(40.0, 13.0, false))    // 安靜時的小聲響
+        assertTrue(isLoud(90.0, 13.0, false))     // 小聲喊、離手機遠一點
+        assertFalse(isLoud(45.0, 13.0, false))    // 安靜時的小聲響（實測約 45）
         assertFalse(isLoud(700.0, 400.0, false))  // 很吵的地方，持續的背景音不算
         assertTrue(isLoud(1200.0, 400.0, false))  // 吵的地方要講大聲一點
     }
