@@ -15,7 +15,7 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = ((System.currentTimeMillis() / 60000) - 29433600).toInt()
-        versionName = "0.1.1"
+        versionName = "0.1.2"
         buildConfigField("String", "MAC_HOSTS", "\"${local.getProperty("mac.hosts", "")}\"")
     }
     buildTypes {

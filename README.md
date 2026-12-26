@@ -4,13 +4,13 @@
 
 [介紹頁](https://jjptt1980.github.io/gb-bubble/) · [下載 APK](https://github.com/JJptt1980/gb-bubble/releases) · [English](#english)
 
-> 目前是測試版 v0.1.1。需要一台一直開著的 Apple 晶片 Mac，安裝時要會用終端機。
+> 目前是測試版 v0.1.2。需要一台一直開著的 Apple 晶片 Mac，安裝時要會用終端機。
 
 <img src="docs/img/office.webp" width="240" alt="辦公室 GB子"> <img src="docs/img/bolt.webp" width="240" alt="閃電降臨 GB子">
 
 ## 她會做什麼
 
-- **喊得出來：** 說「出來吧，迴音 ACT2」或點泡泡，她就醒來，問你要幹嘛。
+- **喊得出來：** 說「出來吧」或點泡泡，她就醒來，問你要幹嘛。
 - **直接用講的：** 一來一往聊天，不跳對話框。她講到一半你插嘴，她就停下來聽。長按泡泡可以打字。
 - **兩個角色：** 辦公室、閃電降臨，有甦醒動畫和講話動畫。
 - **五種聲音：** 俏皮、日本腔、廣東腔（講的是廣東話）、低沉御姐、東北腔。
@@ -102,4 +102,4 @@ GB子 is an AI companion that lives in a floating bubble on your Android home sc
 
 Speech recognition and three of the five voices run on your own Apple Silicon Mac, which has to stay on. Chat text is sent to NVIDIA's free API (and AMD's, if you add a key). The other two voices use Microsoft's online speech. The Mac services have no password or encryption, so use them only on a network you trust.
 
-This is an early test version (v0.1.1). Setup steps are in the Chinese section above. Code is MIT; the character art, animations and voice samples are not.
+This is an early test version (v0.1.2). Setup steps are in the Chinese section above. Code is MIT; the character art, animations and voice samples are not.
